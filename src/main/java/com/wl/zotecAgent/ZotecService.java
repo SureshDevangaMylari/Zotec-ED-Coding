@@ -59,9 +59,12 @@ public class ZotecService {
     @Value("${zotec.portal.username}")
     private String portalUsername;
 
-    @Value("${zotec.portal.password}")
-    private String portalPassword;
-    
+    @Value("${zotec.adfs.username:}")
+    private String adfsUsername;
+
+    @Value("${zotec.adfs.password:}")
+    private String adfsPassword;
+
     @Value("${zotec.portal.URL}")
     private String zotecPortalURL;
 
@@ -79,10 +82,13 @@ public class ZotecService {
 	if (zotecPortalURL == null || zotecPortalURL.isBlank()) {
 	    throw new IllegalStateException("zotec.portal.URL must be set in application.properties");
 	}
-	if (portalUsername == null || portalUsername.isBlank() || portalPassword == null
-		|| portalPassword.isBlank()) {
+	if (portalUsername == null || portalUsername.isBlank()) {
+	    throw new IllegalStateException("zotec.portal.username must be set in the active profile");
+	}
+	if (adfsUsername == null || adfsUsername.isBlank() || adfsPassword == null
+		|| adfsPassword.isBlank()) {
 	    throw new IllegalStateException(
-		    "zotec.portal.username / zotec.portal.password must be set in application.properties");
+		    "zotec.adfs.username / zotec.adfs.password must be set in the active profile");
 	}
 
 	PlaywrightService ps = new PlaywrightService(page);
@@ -112,17 +118,57 @@ public class ZotecService {
 		    "Zotec login form not shown after clearing site cookies — check portal URL / network");
 	}
 
-	log.info("Login page detected — signing in as {}", portalUsername);
+	log.info("Login page detected — entering portal username {}", portalUsername);
 	ps.fill(page.getByRole(AriaRole.TEXTBOX, new Page.GetByRoleOptions().setName("E-Mail Address")),
 		portalUsername, "entering username");
 	ps.click(page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Next")), "click next");
-	ps.fill(page.getByRole(AriaRole.TEXTBOX, new Page.GetByRoleOptions().setName("Password")), portalPassword,
-		"enter pass");
-	ps.click(page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Verify")), "click verify");
+
+	// After Next, Zotec redirects to ADFS Sign in (#userNameInput / #passwordInput / #submitButton).
+	// Do not fill zotec.portal.password or click the old Verify/Login control.
+	completeAdfsSignIn(page);
 
 	Locator workfileAfterLogin = page.getByText("Coding Workfile");
+	workfileAfterLogin.first().waitFor(new Locator.WaitForOptions()
+		.setState(com.microsoft.playwright.options.WaitForSelectorState.VISIBLE)
+		.setTimeout(60_000));
 	ps.click(workfileAfterLogin, "click coding workfle");
 	return true;
+    }
+
+    /**
+     * Fills the ADFS Sign in form that appears after Zotec Next, using
+     * {@code zotec.adfs.username} / {@code zotec.adfs.password}, then clicks Sign in.
+     */
+    private void completeAdfsSignIn(Page page) {
+	Locator adfsUser = page.locator("#userNameInput");
+	try {
+	    adfsUser.first().waitFor(new Locator.WaitForOptions()
+		    .setState(com.microsoft.playwright.options.WaitForSelectorState.VISIBLE)
+		    .setTimeout(30_000));
+	} catch (Exception e) {
+	    throw new IllegalStateException(
+		    "ADFS Sign in form (#userNameInput) not shown after Zotec Next — check redirect / network",
+		    e);
+	}
+
+	log.info("ADFS Sign in form detected — signing in as {}", adfsUsername);
+	adfsUser.first().fill(adfsUsername);
+	Locator adfsPasswordField = page.locator("#passwordInput");
+	adfsPasswordField.first().waitFor(new Locator.WaitForOptions()
+		.setState(com.microsoft.playwright.options.WaitForSelectorState.VISIBLE)
+		.setTimeout(10_000));
+	adfsPasswordField.first().fill(adfsPassword);
+
+	Locator signIn = page.locator("#submitButton");
+	signIn.first().waitFor(new Locator.WaitForOptions()
+		.setState(com.microsoft.playwright.options.WaitForSelectorState.VISIBLE)
+		.setTimeout(10_000));
+	signIn.first().click();
+	log.info("ADFS Sign in clicked");
+	try {
+	    page.waitForLoadState();
+	} catch (Exception ignored) {
+	}
     }
 
     private static boolean isSelectClientsVisible(Page page, double timeoutMs) {

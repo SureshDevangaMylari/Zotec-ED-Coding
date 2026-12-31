@@ -34,7 +34,7 @@ public class DesktopReviewPortalService {
     @Value("${zotec.portal.username}")
     private String username;
 
-    @Value("${zotec.portal.password}")
+    @Value("${zotec.portal.password:}")
     private String password;
 
     @Value("${batch.resume.timeout-minutes:60}")
